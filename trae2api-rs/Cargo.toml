@@ -17,6 +17,11 @@ rand = "0.8"
 uuid = { version = "1", features = ["v4"] }
 tower-http = { version = "0.6", features = ["cors"] }
 chrono = "0.4"
+aes = "0.8"
+cbc = { version = "0.1", features = ["block-padding"] }
+sha2 = "0.10"
+base64 = "0.22"
+urlencoding = "2.1"
 
 [profile.release]
 opt-level = 2

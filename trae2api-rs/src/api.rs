@@ -13,6 +13,7 @@ use tokio_stream::wrappers::ReceiverStream;
 
 use crate::catalog::ModelInfo;
 use crate::config::State as AppConfig;
+use crate::oauth::OAuthManager;
 use crate::upstream::{SseParser, build_body, open_chat_stream};
 
 #[derive(Clone)]
@@ -20,13 +21,28 @@ pub struct AppState {
     pub config: Arc<AppConfig>,
     pub models: Arc<Vec<ModelInfo>>,
     pub client: reqwest::Client,
+    pub oauth: Arc<OAuthManager>,
+    pub callback_port: u16,
 }
 
-pub fn router(config: Arc<AppConfig>, models: Arc<Vec<ModelInfo>>) -> Router {
+pub fn router(config: Arc<AppConfig>, models: Arc<Vec<ModelInfo>>, oauth: Arc<OAuthManager>) -> Router {
+    // OAuth 回调监听端口（独立 listener，处理浏览器跳回）
+    let callback_port = std::env::var("OAUTH_CALLBACK_PORT")
+        .ok()
+        .and_then(|p| p.parse().ok())
+        .unwrap_or(33727);
+    let callback_oauth = oauth.clone();
+    let callback_cfg = config.clone();
+    tokio::spawn(async move {
+        start_callback_server(callback_port, callback_oauth, callback_cfg).await;
+    });
+
     let state = AppState {
         config,
         models,
         client: reqwest::Client::new(),
+        oauth,
+        callback_port,
     };
     Router::new()
         .route("/", get(panel))
@@ -40,6 +56,10 @@ pub fn router(config: Arc<AppConfig>, models: Arc<Vec<ModelInfo>>) -> Router {
         .route("/admin/api/models", get(admin_models))
         .route("/admin/api/history", get(history))
         .route("/admin/api/accounts/{action}", post(account_action))
+        .route("/admin/api/credentials/scan", get(scan_credentials))
+        .route("/admin/api/credentials/import", post(import_credentials))
+        .route("/admin/api/oauth/start", post(oauth_start))
+        .route("/admin/api/oauth/poll", post(oauth_poll))
         .route("/admin/api/settings/password", post(set_password))
         .with_state(state)
 }
@@ -529,6 +549,61 @@ async fn account_action(
     Json(json!({"ok": ok, "message": msg})).into_response()
 }
 
+/// 扫描本机 Trae 凭证（只读，不写盘）。
+async fn scan_credentials(State(st): State<AppState>, headers: HeaderMap) -> Response {
+    if !auth_ok(&headers, &st) {
+        return err_json(StatusCode::UNAUTHORIZED, "invalid api key", "401");
+    }
+    let found = crate::credentials::scan_local_credentials();
+    let rows: Vec<Value> = found
+        .iter()
+        .map(|a| {
+            json!({
+                "uid": a.uid,
+                "nickname": a.nickname,
+                "realm": a.realm,
+                "source": a.source,
+                "hasToken": !a.token.is_empty(),
+            })
+        })
+        .collect();
+    Json(json!({"accounts": rows})).into_response()
+}
+
+/// 导入本机凭证到账号池（按 uid 去重）。
+async fn import_credentials(State(st): State<AppState>, headers: HeaderMap) -> Response {
+    if !auth_ok(&headers, &st) {
+        return err_json(StatusCode::UNAUTHORIZED, "invalid api key", "401");
+    }
+    let found = crate::credentials::scan_local_credentials();
+    let mut added = 0usize;
+    if let Ok(mut cfg) = st.config.config.lock() {
+        for a in found {
+            if cfg.accounts.iter().any(|x| x.uid == a.uid) {
+                continue;
+            }
+            cfg.accounts.push(crate::config::Account {
+                uid: a.uid,
+                nickname: a.nickname,
+                realm: a.realm,
+                token: a.token,
+                enabled: true,
+                cooling: false,
+                calls: 0,
+                tokens: 0,
+                credits_remain: 0.0,
+                credits_total: 0.0,
+                device_id: String::new(),
+                machine_id: String::new(),
+                note: a.source,
+            });
+            added += 1;
+        }
+    }
+    let _ = st.config.save();
+    Json(json!({"ok": true, "added": added, "message": format!("已导入 {added} 个账号")})).into_response()
+}
+
 #[derive(serde::Deserialize)]
 struct PasswordBody {
     password: String,
@@ -547,4 +622,155 @@ async fn set_password(
         let _ = st.config.save();
     }
     Json(json!({"ok": true, "message": "面板密码已更新"})).into_response()
+}
+
+/// 发起 OAuth 授权：返回授权 URL 让面板跳转。
+async fn oauth_start(
+    State(st): State<AppState>,
+    headers: HeaderMap,
+    Json(body): Json<serde_json::Value>,
+) -> Response {
+    if !auth_ok(&headers, &st) {
+        return err_json(StatusCode::UNAUTHORIZED, "invalid api key", "401");
+    }
+    let realm = body
+        .get("realm")
+        .and_then(|v| v.as_str())
+        .unwrap_or("cn");
+    match st.oauth.start(realm, st.callback_port) {
+        Ok(sess) => Json(json!({
+            "ok": true,
+            "session_id": sess.state,
+            "auth_url": sess.auth_url,
+            "redirect_uri": sess.redirect_uri,
+            "message": "请在浏览器打开授权链接并登录",
+        }))
+        .into_response(),
+        Err(e) => err_json(StatusCode::BAD_REQUEST, &e, "oauth_start_failed"),
+    }
+}
+
+/// 轮询 OAuth 授权结果。
+async fn oauth_poll(
+    State(st): State<AppState>,
+    headers: HeaderMap,
+    Json(body): Json<serde_json::Value>,
+) -> Response {
+    if !auth_ok(&headers, &st) {
+        return err_json(StatusCode::UNAUTHORIZED, "invalid api key", "401");
+    }
+    let sid = body.get("session_id").and_then(|v| v.as_str()).unwrap_or("");
+    let sess = match st.oauth.get(sid) {
+        Some(s) => s,
+        None => return err_json(StatusCode::NOT_FOUND, "会话不存在或已过期", "404"),
+    };
+    if sess.status == "done" {
+        if let Some(result) = st.oauth.take_result(sid) {
+            // 把 token 存入账号池
+            let uid = result.get("uid").and_then(|v| v.as_str()).unwrap_or("").to_string();
+            let dup = st
+                .config
+                .config
+                .lock()
+                .map(|c| c.accounts.iter().any(|a| a.uid == uid))
+                .unwrap_or(false);
+            if !dup && !uid.is_empty() {
+                if let Ok(mut cfg) = st.config.config.lock() {
+                    cfg.accounts.push(crate::config::Account {
+                        uid: uid.clone(),
+                        nickname: result.get("nickname").and_then(|v| v.as_str()).unwrap_or("").into(),
+                        realm: result.get("realm").and_then(|v| v.as_str()).unwrap_or("cn").into(),
+                        token: result.get("token").and_then(|v| v.as_str()).unwrap_or("").into(),
+                        enabled: true,
+                        cooling: false,
+                        calls: 0,
+                        tokens: 0,
+                        credits_remain: 0.0,
+                        credits_total: 0.0,
+                        device_id: String::new(),
+                        machine_id: String::new(),
+                        note: "oauth".into(),
+                    });
+                }
+                let _ = st.config.save();
+            }
+            return Json(json!({
+                "ok": true,
+                "status": "done",
+                "message": format!("登录成功：{uid}"),
+                "account": result,
+            }))
+            .into_response();
+        }
+    }
+    if sess.status == "has_code" {
+        // 拿到 code，服务端异步交换 token
+        let code = sess.error.clone();
+        let st2 = st.clone();
+        let sid2 = sid.to_string();
+        let sess2 = sess.clone();
+        tokio::spawn(async move {
+            match crate::oauth::exchange_token(&st2.client, &sess2, &code).await {
+                Ok(result) => st2.oauth.set_result(&sid2, result),
+                Err(e) => {
+                    if let Ok(mut sessions) = st2.oauth.sessions.lock() {
+                        if let Some(s) = sessions.get_mut(&sid2) {
+                            s.status = "error".into();
+                            s.error = e;
+                        }
+                    }
+                }
+            }
+        });
+        return Json(json!({"ok": true, "status": "pending", "message": "正在交换凭证…"}))
+            .into_response();
+    }
+    if sess.status == "error" {
+        return Json(json!({
+            "ok": false,
+            "status": "error",
+            "message": sess.error,
+        }))
+        .into_response();
+    }
+    Json(json!({"ok": true, "status": "pending", "message": "等待浏览器完成授权…"})).into_response()
+}
+
+/// 独立回调服务器：监听 127.0.0.1:{port}/authorize?state=&code=
+async fn start_callback_server(port: u16, oauth: Arc<OAuthManager>, _config: Arc<AppConfig>) {
+    use axum::Router;
+    use axum::extract::Query;
+    use axum::routing::get;
+    use std::collections::HashMap;
+
+    async fn callback(
+        Query(q): Query<HashMap<String, String>>,
+        State(oauth): State<Arc<OAuthManager>>,
+    ) -> Response {
+        let state = q.get("state").cloned().unwrap_or_default();
+        let code = q.get("code").cloned().unwrap_or_default();
+        if state.is_empty() || code.is_empty() {
+            return (StatusCode::BAD_REQUEST, "缺少 state 或 code").into_response();
+        }
+        match oauth.receive_code(&state, &code) {
+            Ok(()) => (
+                StatusCode::OK,
+                [(axum::http::header::CONTENT_TYPE, "text/html; charset=utf-8")],
+                "<html><body style='font-family:sans-serif;text-align:center;padding:60px'><h2>✅ 授权成功</h2><p>可以关闭此窗口，返回面板。</p></body></html>".to_string(),
+            )
+                .into_response(),
+            Err(e) => (StatusCode::BAD_REQUEST, e).into_response(),
+        }
+    }
+
+    let app = Router::new()
+        .route("/authorize", get(callback))
+        .with_state(oauth);
+    match tokio::net::TcpListener::bind(format!("127.0.0.1:{port}")).await {
+        Ok(listener) => {
+            eprintln!("[trae2api-rs] OAuth 回调监听: http://127.0.0.1:{port}/authorize");
+            let _ = axum::serve(listener, app).await;
+        }
+        Err(e) => eprintln!("[trae2api-rs] OAuth 回调端口 {port} 监听失败: {e}"),
+    }
 }

@@ -211,6 +211,7 @@ body{background:var(--bg);color:var(--ink);font:14px/1.55 var(--sans);-webkit-fo
       <span class="sep">/</span>
       <span class="meta" id="subTitle">—</span>
       <div class="grow"></div>
+      <button class="btn primary sm" id="btnAddAccount" title="浏览器 OAuth 登录添加账号">＋ 添加账号</button>
       <button class="btn sm keychip" id="btnCopyKey" title="点击复制完整 API Key">
         <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.4" style="vertical-align:-2px;margin-right:5px"><rect x="5.5" y="5.5" width="8" height="8" rx="1.5"/><path d="M10.5 3.5h-7a1 1 0 0 0-1 1v7"/></svg>
         API Key: <span id="topKeyText" class="mono"></span>
@@ -566,6 +567,47 @@ $("btnRefresh").onclick = () => {
   toast("已刷新");
 };
 $("btnLogout").onclick = () => { clearKey(); showLogin(); toast("已退出"); };
+
+/* ---------- 浏览器 OAuth 登录添加账号 ---------- */
+let oauthTimer = null;
+async function addAccount(){
+  const btn = $("btnAddAccount");
+  btn.disabled = true;
+  try {
+    const realm = "cn";
+    const data = await api("/admin/api/oauth/start", {method:"POST", body: JSON.stringify({realm})});
+    if (!data.ok || !data.auth_url) throw new Error(data.message || "发起授权失败");
+    toast("已打开授权页，请在浏览器登录后自动添加账号", true);
+    window.open(data.auth_url, "_blank", "noopener,noreferrer");
+    if (oauthTimer) clearInterval(oauthTimer);
+    let tries = 0;
+    oauthTimer = setInterval(async () => {
+      tries++;
+      try {
+        const r = await api("/admin/api/oauth/poll", {method:"POST", body: JSON.stringify({session_id: data.session_id})});
+        if (r.status === "done" && r.ok) {
+          clearInterval(oauthTimer); oauthTimer = null;
+          btn.disabled = false;
+          toast("✓ " + (r.message || "账号已添加"), true);
+          await loadOverview();
+        } else if (r.status === "error") {
+          clearInterval(oauthTimer); oauthTimer = null;
+          btn.disabled = false;
+          toast("✗ " + (r.message || "授权失败"), false);
+        } else if (tries > 150) {
+          clearInterval(oauthTimer); oauthTimer = null;
+          btn.disabled = false;
+          toast("授权超时，请重试", false);
+        }
+      } catch (e) { /* 轮询中忽略瞬时错误 */ }
+    }, 2000);
+  } catch (e) {
+    btn.disabled = false;
+    toast("发起授权失败：" + e.message, false);
+  }
+}
+$("btnAddAccount").onclick = addAccount;
+
 $("btnCopyKey").onclick = async () => {
   const k = getKey() || (typeof AUTO_KEY === "string" ? AUTO_KEY : "") || "";
   if (!k) { toast("暂无 API Key", false); return; }

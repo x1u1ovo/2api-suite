@@ -1,12 +1,15 @@
 mod api;
 mod catalog;
 mod config;
+mod credentials;
+mod oauth;
 mod upstream;
 
 use std::net::SocketAddr;
 use std::sync::Arc;
 
 use axum::serve::ListenerExt;
+use oauth::OAuthManager;
 
 #[tokio::main]
 async fn main() {
@@ -40,7 +43,7 @@ async fn main() {
     let models = Arc::new(models);
     eprintln!("[trae2api-rs] 模型目录: {} 个", models.len());
 
-    let app = api::router(state.clone(), models);
+    let app = api::router(state.clone(), models, Arc::new(OAuthManager::new()));
 
     let listen = {
         let cfg = state.config.lock().unwrap();
