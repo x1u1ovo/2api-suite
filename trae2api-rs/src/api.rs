@@ -768,6 +768,7 @@ async fn oauth_poll(
             match crate::oauth::exchange_token(&st2.client, &sess2, &code).await {
                 Ok(result) => st2.oauth.set_result(&sid2, result),
                 Err(e) => {
+                    eprintln!("[oauth] ExchangeToken 阶段失败: {e}");
                     if let Ok(mut sessions) = st2.oauth.sessions.lock() {
                         if let Some(s) = sessions.get_mut(&sid2) {
                             s.status = "error".into();
@@ -802,6 +803,7 @@ async fn start_callback_server(port: u16, oauth: Arc<OAuthManager>, _config: Arc
         Query(q): Query<HashMap<String, String>>,
         State(oauth): State<Arc<OAuthManager>>,
     ) -> Response {
+        eprintln!("[oauth] 收到回调，参数: {:?}", q.keys().collect::<Vec<_>>());
         // 真实 Trae 回调：state 在 loginTraceID/login_trace_id/state；
         // code 藏在 authCodeInfo 这个 JSON 字符串里（AuthCode/authCode/code）。
         let state = q

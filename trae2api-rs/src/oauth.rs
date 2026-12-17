@@ -91,7 +91,7 @@ impl OAuthManager {
             ("plugin_version", PLUGIN_VERSION.into()),
             ("auth_type", "local".into()),
             ("hide_saas_login", "true".into()),
-            ("redirect", "0".into()),
+            ("redirect", "1".into()),
             ("login_trace_id", state.clone()),
             ("auth_callback_url", redirect_uri.clone()),
             ("machine_id", machine_id.clone()),
@@ -99,7 +99,7 @@ impl OAuthManager {
             ("x_device_id", device_id.clone()),
             ("x_machine_id", machine_id.clone()),
             ("x_device_type", "linux".into()),
-            ("x_device_brand", "PC".into()),
+            ("x_device_brand", "".into()),
             ("x_os_version", "Ubuntu 22.04.5 LTS".into()),
             ("x_env", "".into()),
             ("x_app_version", app_version.into()),
@@ -228,13 +228,16 @@ pub async fn exchange_token(
         .or_else(|| data.get("Result"))
         .or_else(|| data.get("result"))
         .unwrap_or(&data);
+    eprintln!("[oauth] ExchangeToken 顶层字段: {:?}, Result字段: {:?}", object_keys(&data), object_keys(inner));
     let token = pick_text(inner, &["Token", "token", "AccessToken", "accessToken", "access_token"])
-        .ok_or_else(|| format!("交换响应缺少 token（字段: {:?}）", object_keys(inner)))?;
+        .ok_or_else(|| format!("交换响应缺少 token（Result字段: {:?}）", object_keys(inner)))?;
     let refresh = pick_text(inner, &["RefreshToken", "refreshToken", "refresh_token"])
         .unwrap_or_default();
     let uid = pick_text(inner, &["UserID", "userId", "user_id", "uid"])
         .or_else(|| pick_text(&data, &["UserID", "userId"]))
-        .ok_or_else(|| format!("交换响应缺少 UserID（字段: {:?}）", object_keys(inner)))?;
+        // Result 里没有 UserID 时，从 UserJwt 的 payload.data.id 解析
+        .or_else(|| pick_text(inner, &["UserJwt", "userJwt"]).and_then(|jwt| jwt_claim_id(&jwt)))
+        .ok_or_else(|| format!("交换响应缺少 UserID（Result字段: {:?}）", object_keys(inner)))?;
     let name = pick_text(inner, &["ScreenName", "screenName", "UserName", "userName", "name"])
         .unwrap_or_default();
     eprintln!("[oauth] ExchangeToken 成功: uid={uid}, 字段={:?}", object_keys(inner));
@@ -248,6 +251,19 @@ pub async fn exchange_token(
         "machine_id": sess.machine_id,
         "private_key_pem": sess.private_key_pem,
     }))
+}
+
+/// 从 JWT 的 payload.data.id 解析用户 ID（UserJwt 里没有独立 UserID 字段时用）。
+fn jwt_claim_id(token: &str) -> Option<String> {
+    let payload = token.split('.').nth(1)?;
+    let padded = format!("{}{}", payload, "=".repeat((4 - payload.len() % 4) % 4));
+    let bytes = base64::Engine::decode(&base64::engine::general_purpose::URL_SAFE, padded).ok()?;
+    let v: Value = serde_json::from_slice(&bytes).ok()?;
+    v.get("data")
+        .and_then(|d| d.get("id"))
+        .and_then(|x| x.as_str())
+        .map(|s| s.to_string())
+        .or_else(|| v.get("uid").and_then(|x| x.as_str()).map(|s| s.to_string()))
 }
 
 fn object_keys(v: &Value) -> Vec<String> {
