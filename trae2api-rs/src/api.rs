@@ -747,10 +747,27 @@ async fn start_callback_server(port: u16, oauth: Arc<OAuthManager>, _config: Arc
         Query(q): Query<HashMap<String, String>>,
         State(oauth): State<Arc<OAuthManager>>,
     ) -> Response {
-        let state = q.get("state").cloned().unwrap_or_default();
-        let code = q.get("code").cloned().unwrap_or_default();
+        // 真实 Trae 回调：state 在 loginTraceID/login_trace_id/state；
+        // code 藏在 authCodeInfo 这个 JSON 字符串里（AuthCode/authCode/code）。
+        let state = q
+            .get("loginTraceID")
+            .or_else(|| q.get("login_trace_id"))
+            .or_else(|| q.get("state"))
+            .cloned()
+            .unwrap_or_default();
+        let code = q
+            .get("code")
+            .cloned()
+            .filter(|s| !s.is_empty())
+            .or_else(|| extract_auth_code(q.get("authCodeInfo").map(|s| s.as_str())))
+            .unwrap_or_default();
         if state.is_empty() || code.is_empty() {
-            return (StatusCode::BAD_REQUEST, "缺少 state 或 code").into_response();
+            let keys: Vec<&str> = q.keys().map(|s| s.as_str()).collect();
+            return (
+                StatusCode::BAD_REQUEST,
+                format!("缺少 state 或 code（收到参数: {}）", keys.join(", ")),
+            )
+                .into_response();
         }
         match oauth.receive_code(&state, &code) {
             Ok(()) => (
@@ -761,6 +778,19 @@ async fn start_callback_server(port: u16, oauth: Arc<OAuthManager>, _config: Arc
                 .into_response(),
             Err(e) => (StatusCode::BAD_REQUEST, e).into_response(),
         }
+    }
+
+    fn extract_auth_code(raw: Option<&str>) -> Option<String> {
+        let raw = raw?;
+        let v: serde_json::Value = serde_json::from_str(raw).ok()?;
+        for key in ["AuthCode", "authCode", "code"] {
+            if let Some(s) = v.get(key).and_then(|x| x.as_str()) {
+                if !s.is_empty() {
+                    return Some(s.to_string());
+                }
+            }
+        }
+        None
     }
 
     let app = Router::new()
