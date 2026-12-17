@@ -253,7 +253,11 @@ pub async fn exchange_token(
     }))
 }
 
-/// 从 JWT 的 payload.data.id 解析用户 ID（UserJwt 里没有独立 UserID 字段时用）。
+/// 从 JWT 的 payload.data.id 解析用户 ID（公开给回调 token 分支使用）。
+pub fn jwt_claim_id_public(token: &str) -> Option<String> {
+    jwt_claim_id(token)
+}
+
 fn jwt_claim_id(token: &str) -> Option<String> {
     let payload = token.split('.').nth(1)?;
     let padded = format!("{}{}", payload, "=".repeat((4 - payload.len() % 4) % 4));

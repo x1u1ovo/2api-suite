@@ -804,42 +804,82 @@ async fn start_callback_server(port: u16, oauth: Arc<OAuthManager>, _config: Arc
         State(oauth): State<Arc<OAuthManager>>,
     ) -> Response {
         eprintln!("[oauth] 收到回调，参数: {:?}", q.keys().collect::<Vec<_>>());
-        // 真实 Trae 回调：state 在 loginTraceID/login_trace_id/state；
-        // code 藏在 authCodeInfo 这个 JSON 字符串里（AuthCode/authCode/code）。
+        // state 可能在 loginTraceID / login_trace_id / state / login_traceId
         let state = q
             .get("loginTraceID")
             .or_else(|| q.get("login_trace_id"))
+            .or_else(|| q.get("login_traceId"))
             .or_else(|| q.get("state"))
             .cloned()
             .unwrap_or_default();
+        // code 分支：authCodeInfo JSON 里的 AuthCode，或直接 code
         let code = q
             .get("code")
             .cloned()
             .filter(|s| !s.is_empty())
             .or_else(|| extract_auth_code(q.get("authCodeInfo").map(|s| s.as_str())))
             .unwrap_or_default();
-        if state.is_empty() || code.is_empty() {
+        // token 分支：回调直接带 accessToken / userJwt + refreshToken
+        let token = q
+            .get("accessToken")
+            .or_else(|| q.get("access_token"))
+            .or_else(|| q.get("userJwt"))
+            .or_else(|| q.get("user_jwt"))
+            .cloned()
+            .filter(|s| !s.is_empty());
+        let refresh = q
+            .get("refreshToken")
+            .or_else(|| q.get("refresh_token"))
+            .cloned()
+            .filter(|s| !s.is_empty());
+        if state.is_empty() {
             let keys: Vec<&str> = q.keys().map(|s| s.as_str()).collect();
-            eprintln!("[oauth] 回调参数不足，收到: {:?}", keys);
+            eprintln!("[oauth] 回调缺少 state，收到: {:?}", keys);
+            return (StatusCode::BAD_REQUEST, format!("缺少 state（收到参数: {}）", keys.join(", "))).into_response();
+        }
+        // token 分支：直接从回调参数构造结果，无需 ExchangeToken
+        if let (Some(t), Some(r)) = (token, refresh) {
+            eprintln!("[oauth] 回调直接携带 token（token分支），state={}", state);
+            let sess = oauth.get(&state);
+            let realm = sess.map(|s| s.realm).unwrap_or_else(|| "cn".into());
+            let uid = crate::oauth::jwt_claim_id_public(&t).unwrap_or_else(|| state.clone());
+            let screen = extract_screen_name(q.get("userInfo").map(|s| s.as_str())).unwrap_or_default();
+            oauth.set_result(&state, json!({
+                "uid": uid, "nickname": screen, "realm": realm,
+                "token": t, "refresh_token": r,
+            }));
+            return html_ok();
+        }
+        if code.is_empty() {
+            let keys: Vec<&str> = q.keys().map(|s| s.as_str()).collect();
+            eprintln!("[oauth] 回调既无 code 也无 token，收到: {:?}", keys);
             for (k, v) in q.iter() {
                 let shown = if v.len() > 80 { &v[..80] } else { v.as_str() };
                 eprintln!("[oauth]   {k} = {shown}");
             }
-            return (
-                StatusCode::BAD_REQUEST,
-                format!("缺少 state 或 code（收到参数: {}）", keys.join(", ")),
-            )
-                .into_response();
+            return (StatusCode::BAD_REQUEST, format!("缺少 code/token（收到参数: {}）", keys.join(", "))).into_response();
         }
         match oauth.receive_code(&state, &code) {
-            Ok(()) => (
-                StatusCode::OK,
-                [(axum::http::header::CONTENT_TYPE, "text/html; charset=utf-8")],
-                "<html><body style='font-family:sans-serif;text-align:center;padding:60px'><h2>✅ 授权成功</h2><p>可以关闭此窗口，返回面板。</p></body></html>".to_string(),
-            )
-                .into_response(),
+            Ok(()) => html_ok(),
             Err(e) => (StatusCode::BAD_REQUEST, e).into_response(),
         }
+    }
+
+    fn html_ok() -> Response {
+        (
+            StatusCode::OK,
+            [(axum::http::header::CONTENT_TYPE, "text/html; charset=utf-8")],
+            "<html><body style='font-family:sans-serif;text-align:center;padding:60px'><h2>✅ 授权成功</h2><p>可以关闭此窗口，返回面板。</p></body></html>".to_string(),
+        ).into_response()
+    }
+
+    fn extract_screen_name(raw: Option<&str>) -> Option<String> {
+        let raw = raw?;
+        let v: serde_json::Value = serde_json::from_str(raw).ok()?;
+        for k in ["ScreenName", "screenName", "UserName", "userName", "name"] {
+            if let Some(s) = v.get(k).and_then(|x| x.as_str()) { return Some(s.to_string()); }
+        }
+        None
     }
 
     fn extract_auth_code(raw: Option<&str>) -> Option<String> {
