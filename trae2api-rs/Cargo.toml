@@ -22,6 +22,7 @@ cbc = { version = "0.1", features = ["block-padding"] }
 sha2 = "0.10"
 base64 = "0.22"
 urlencoding = "2.1"
+p256 = { version = "0.13", features = ["ecdsa", "pem"] }
 
 [profile.release]
 opt-level = 2

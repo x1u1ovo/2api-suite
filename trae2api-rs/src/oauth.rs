@@ -29,8 +29,26 @@ pub struct OAuthSession {
     pub auth_url: String,
     pub machine_id: String,
     pub device_id: String,
+    pub public_key_pem: String,
+    pub private_key_pem: String,
     pub status: String,
     pub error: String,
+}
+
+/// 生成 P-256 设备密钥对（SPKI 公钥 PEM + PKCS8 私钥 PEM），用于 Device proof。
+fn generate_device_key() -> (String, String) {
+    use p256::ecdsa::SigningKey;
+    use p256::pkcs8::{EncodePrivateKey, EncodePublicKey};
+    let signing = SigningKey::random(&mut rand::rngs::OsRng);
+    let verifying = signing.verifying_key();
+    let public_pem = verifying
+        .to_public_key_pem(p256::pkcs8::LineEnding::LF)
+        .unwrap_or_default();
+    let private_pem = signing
+        .to_pkcs8_pem(p256::pkcs8::LineEnding::LF)
+        .map(|p| p.to_string())
+        .unwrap_or_default();
+    (public_pem, private_pem)
 }
 
 pub struct OAuthManager {
@@ -56,6 +74,7 @@ impl OAuthManager {
         // CN 版 device_id 是 16 位纯数字（首位 1-9），INTL 是 19 位。
         let digits = if realm == "cn" { 16 } else { 19 };
         let device_id = random_numeric_id(digits);
+        let (public_key_pem, private_key_pem) = generate_device_key();
         let redirect_uri = format!("http://127.0.0.1:{callback_port}{CALLBACK_PATH}");
         let auth_base = AUTH_URLS
             .iter()
@@ -103,7 +122,8 @@ impl OAuthManager {
             auth_url,
             machine_id,
             device_id,
-
+            public_key_pem,
+            private_key_pem,
             status: "pending".into(),
             error: String::new(),
         };
@@ -161,19 +181,30 @@ pub async fn exchange_token(
         .map(|(_, h)| *h)
         .ok_or("unsupported realm")?;
     let url = format!("{host}{EXCHANGE_PATH}");
+    // 原版 device_info 字段（含 DevicePublicKey 用于 device proof）
+    let app_version = if sess.realm == "cn" { "3.4.18" } else { "3.6.2" };
     let device_info = json!({
-        "deviceId": sess.device_id,
-        "machineId": sess.machine_id,
-        "deviceType": "linux",
-        "deviceBrand": "PC",
-        "osVersion": "Ubuntu 22.04.5 LTS",
+        "DeviceID": sess.device_id,
+        "MachineID": sess.machine_id,
+        "PlatformCode": "IDE_PC",
+        "DeviceType": "PC",
+        "ClientVersion": app_version,
+        "DeviceName": "",
+        "DeviceModel": "",
+        "DeviceCPU": "",
+        "OSInfo": "Linux",
+        "DevicePublicKey": sess.public_key_pem,
+        "DeviceBrand": "PC",
+        "OSVersion": "Ubuntu 22.04.5 LTS",
+        "AppType": "stable",
+        "ChannelName": "common",
     });
     let payload = json!({
         "ClientID": CLIENT_ID,
         "AuthCode": code,
         "CodeVerifier": sess.verifier,
         "DeviceInfo": device_info,
-        "IDEVersion": if sess.realm == "cn" { "3.4.18" } else { "3.6.2" },
+        "IDEVersion": app_version,
     });
     let resp = client
         .post(&url)
@@ -213,6 +244,9 @@ pub async fn exchange_token(
         "realm": sess.realm,
         "token": token,
         "refresh_token": refresh,
+        "device_id": sess.device_id,
+        "machine_id": sess.machine_id,
+        "private_key_pem": sess.private_key_pem,
     }))
 }
 

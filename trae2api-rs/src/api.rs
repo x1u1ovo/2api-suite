@@ -742,8 +742,8 @@ async fn oauth_poll(
                         tokens: 0,
                         credits_remain: 0.0,
                         credits_total: 0.0,
-                        device_id: String::new(),
-                        machine_id: String::new(),
+                        device_id: result.get("device_id").and_then(|v| v.as_str()).unwrap_or("").into(),
+                        machine_id: result.get("machine_id").and_then(|v| v.as_str()).unwrap_or("").into(),
                         note: "oauth".into(),
                     });
                 }
