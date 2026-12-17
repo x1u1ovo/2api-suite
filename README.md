@@ -15,6 +15,7 @@
 | [`codearts2api/`](codearts2api/) | Go | 华为云 CodeArts Agent（盘古助手 / 码道） | `7866` | 纯 Go 直连，OAuth2+PKCE 登录，多账号轮转、token 自动续期、每日签到领积分、WebUI |
 | [`workbuddy2api-panel/`](workbuddy2api-panel/) | Go | WorkBuddy CN | `7863` | 账号池 / 签到 / 成长任务 / 模型档位，功能最全（自带大面板） |
 | [`opencode2api-rs/`](opencode2api-rs/) | Rust | opencode.ai（zen / inference） | `8080`（控制台 `8081`） | Rust 实现，多账号池 + 精简控制台，上游请求交给本地转发子进程 |
+| [`trae2api-rs/`](trae2api-rs/) | Rust | Trae 国内版 / 国际版 | `8792` | 纯 Rust 重写的双区网关，OpenAI 兼容 + 流式 + workbuddy 风格面板，不依赖 Python |
 
 每个子目录都有自己的 README，细节看各自的文档。
 
@@ -51,6 +52,16 @@ cp config.example.json config.json   # 填 accounts[].key / server_keys / webui 
 cargo build --release
 ./target/release/opencode2api-rs -config config.json
 # API http://127.0.0.1:8080  控制台 http://127.0.0.1:8081
+```
+
+### trae2api-rs（Rust，Trae 双区）
+
+```bash
+cd trae2api-rs
+cp config.example.json config.json   # 填 api_key / accounts（access_token）
+cargo build --release
+./target/release/trae2api-rs -config config.json
+# API http://127.0.0.1:8792/v1  面板 http://127.0.0.1:8792/
 ```
 
 ## 目录约定
