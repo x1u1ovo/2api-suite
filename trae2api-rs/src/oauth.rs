@@ -52,8 +52,10 @@ impl OAuthManager {
         let verifier = random_urlsafe(32);
         let challenge = base64::engine::general_purpose::URL_SAFE_NO_PAD
             .encode(Sha256::digest(verifier.as_bytes()));
-        let machine_id = random_hex(32);
-        let device_id = random_hex(32);
+        let machine_id = random_hex(16);
+        // CN 版 device_id 是 16 位纯数字（首位 1-9），INTL 是 19 位。
+        let digits = if realm == "cn" { 16 } else { 19 };
+        let device_id = random_numeric_id(digits);
         let redirect_uri = format!("http://127.0.0.1:{callback_port}{CALLBACK_PATH}");
         let auth_base = AUTH_URLS
             .iter()
@@ -152,6 +154,7 @@ pub async fn exchange_token(
     sess: &OAuthSession,
     code: &str,
 ) -> Result<Value, String> {
+    eprintln!("[oauth] 开始 ExchangeToken: realm={}, code长度={}", sess.realm, code.len());
     let host = API_HOSTS
         .iter()
         .find(|(r, _)| *r == sess.realm)
@@ -183,20 +186,27 @@ pub async fn exchange_token(
     let status = resp.status();
     let text = resp.text().await.unwrap_or_default();
     if !status.is_success() {
+        eprintln!("[oauth] ExchangeToken 失败 HTTP {status}: {}", &text[..text.len().min(300)]);
         return Err(format!("ExchangeToken HTTP {status}: {}", &text[..text.len().min(300)]));
     }
+    eprintln!("[oauth] ExchangeToken 响应字段: {:?}", object_keys(&serde_json::from_str::<Value>(&text).unwrap_or(json!({}))));
     let data: Value = serde_json::from_str(&text).map_err(|e| format!("交换响应解析失败: {e}"))?;
-    // 响应可能是 {data:{...}} 包装
-    let inner = data.get("data").unwrap_or(&data);
+    // 响应可能是 {data:{...}} 或 {Result:{...}} 包装，也可能字段直接在顶层
+    let inner = data
+        .get("data")
+        .or_else(|| data.get("Result"))
+        .or_else(|| data.get("result"))
+        .unwrap_or(&data);
     let token = pick_text(inner, &["Token", "token", "AccessToken", "accessToken", "access_token"])
-        .ok_or("交换响应缺少 token")?;
+        .ok_or_else(|| format!("交换响应缺少 token（字段: {:?}）", object_keys(inner)))?;
     let refresh = pick_text(inner, &["RefreshToken", "refreshToken", "refresh_token"])
-        .ok_or("交换响应缺少 refresh_token")?;
+        .unwrap_or_default();
     let uid = pick_text(inner, &["UserID", "userId", "user_id", "uid"])
-        .or_else(|| pick_text(inner, &["Uid", "uid"]))
-        .unwrap_or_else(|| random_hex(8));
+        .or_else(|| pick_text(&data, &["UserID", "userId"]))
+        .ok_or_else(|| format!("交换响应缺少 UserID（字段: {:?}）", object_keys(inner)))?;
     let name = pick_text(inner, &["ScreenName", "screenName", "UserName", "userName", "name"])
         .unwrap_or_default();
+    eprintln!("[oauth] ExchangeToken 成功: uid={uid}, 字段={:?}", object_keys(inner));
     Ok(json!({
         "uid": uid,
         "nickname": name,
@@ -204,6 +214,12 @@ pub async fn exchange_token(
         "token": token,
         "refresh_token": refresh,
     }))
+}
+
+fn object_keys(v: &Value) -> Vec<String> {
+    v.as_object()
+        .map(|m| m.keys().cloned().collect())
+        .unwrap_or_default()
 }
 
 fn pick_text<'a>(obj: &'a Value, keys: &[&str]) -> Option<String> {
@@ -235,6 +251,20 @@ fn random_hex(bytes: usize) -> String {
         }
     }
     buf.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+fn random_numeric_id(digits: usize) -> String {
+    use std::io::Read;
+    let mut buf = vec![0u8; digits];
+    if let Ok(mut f) = std::fs::File::open("/dev/urandom") {
+        let _ = f.read_exact(&mut buf);
+    }
+    let mut s = String::with_capacity(digits);
+    for (i, b) in buf.iter().enumerate() {
+        let d = if i == 0 { (b % 9) + 1 } else { b % 10 };
+        s.push((b'0' + d as u8) as char);
+    }
+    s
 }
 
 fn random_urlsafe(bytes: usize) -> String {

@@ -27,13 +27,40 @@ pub fn auth_headers(account: &Account, realm: &str) -> Vec<(String, String)> {
         set_header(&mut h, "User-Agent", "TraeClient/TTNet");
         set_header(&mut h, "store-country-code", "us");
     }
-    if !account.device_id.is_empty() {
-        set_header(&mut h, "X-Device-Id", &account.device_id);
-    }
-    if !account.machine_id.is_empty() {
-        set_header(&mut h, "X-Machine-Id", &account.machine_id);
-    }
+    // 设备指纹头：从 uid 稳定派生（原版 trae_fingerprint），缺失会导致上游 401。
+    let (device_id, machine_id) = device_identity(&account.uid, &account.device_id, &account.machine_id);
+    set_header(&mut h, "X-Device-Id", &device_id);
+    set_header(&mut h, "X-Machine-Id", &machine_id);
+    set_header(&mut h, "X-Device-Cpu", "Intel");
+    set_header(&mut h, "X-Device-Brand", "PC");
+    set_header(&mut h, "X-Device-Type", "windows");
+    set_header(&mut h, "X-Os-Version", "Ubuntu%2022.04.5%20LTS");
     h
+}
+
+/// 设备 ID / Machine ID：账号自带优先，否则从 uid 稳定派生。
+fn device_identity(uid: &str, explicit_device: &str, explicit_machine: &str) -> (String, String) {
+    use sha2::{Digest, Sha256};
+    let machine = if explicit_machine.is_empty() {
+        hex(&Sha256::digest(format!("trae-machine:{uid}").as_bytes()))
+    } else {
+        explicit_machine.to_string()
+    };
+    let device = if !explicit_device.is_empty() {
+        explicit_device.to_string()
+    } else if !uid.is_empty() && uid.chars().all(|c| c.is_ascii_digit()) {
+        uid.to_string()
+    } else {
+        let digest = &Sha256::digest(format!("trae-device:{uid}").as_bytes())[..8];
+        let n = u64::from_be_bytes(digest.try_into().unwrap_or([0; 8]));
+        format!("{}", 1_000_000_000_000_000_000u64 + n % 9_000_000_000_000_000_000u64)
+    };
+    // 保留一致性：device 用 sha256 前 8 字节映射为 19 位数字
+    (device, machine)
+}
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
 fn set_header(headers: &mut Vec<(String, String)>, key: &str, value: &str) {

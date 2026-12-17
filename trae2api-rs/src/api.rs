@@ -524,23 +524,78 @@ async fn account_action(
     if !auth_ok(&headers, &st) {
         return err_json(StatusCode::UNAUTHORIZED, "invalid api key", "401");
     }
+    // 先取出账号快照，避免持锁做网络请求
+    let account = st
+        .config
+        .config
+        .lock()
+        .ok()
+        .and_then(|c| c.accounts.iter().find(|a| a.uid == body.uid).cloned());
+    let account = match account {
+        Some(a) => a,
+        None => return Json(json!({"ok": false, "message": "账号不存在"})).into_response(),
+    };
+
+    // 需要上游请求的动作
+    match action.as_str() {
+        "checkin" => {
+            match crate::features::checkin(&st.client, &account, &account.realm).await {
+                Ok(m) => return Json(json!({"ok": true, "message": m})).into_response(),
+                Err(e) => return Json(json!({"ok": false, "message": e})).into_response(),
+            }
+        }
+        "refresh" | "credits" => {
+            match crate::features::fetch_credits(&st.client, &account, &account.realm).await {
+                Ok((remain, total)) => {
+                    if let Ok(mut cfg) = st.config.config.lock() {
+                        if let Some(a) = cfg.accounts.iter_mut().find(|a| a.uid == body.uid) {
+                            a.credits_remain = remain;
+                            a.credits_total = total;
+                        }
+                    }
+                    let _ = st.config.save();
+                    return Json(json!({"ok": true, "message": format!("积分 {remain}/{total}")})).into_response();
+                }
+                Err(e) => return Json(json!({"ok": false, "message": e})).into_response(),
+            }
+        }
+        "test" => {
+            // 选该 realm 的一个稳定可用模型（用快照默认模型，避免冷门模型 4023）
+            let model = if account.realm == "intl" {
+                "gemini-2.5-pro-latest".to_string()
+            } else {
+                "glm-5.2".to_string()
+            };
+            match crate::features::test_account(&st.client, &account, &account.realm, &model).await {
+                Ok(m) => return Json(json!({"ok": true, "message": m})).into_response(),
+                Err(e) => return Json(json!({"ok": false, "message": e})).into_response(),
+            }
+        }
+        _ => {}
+    }
+
+    // 本地状态变更
     let mut msg = format!("已执行 {action}");
     let mut ok = true;
     if let Ok(mut cfg) = st.config.config.lock() {
-        if let Some(a) = cfg.accounts.iter_mut().find(|a| a.uid == body.uid) {
-            match action.as_str() {
-                "enable" => a.enabled = true,
-                "disable" => a.enabled = false,
-                "clear" | "cooldown" => a.cooling = false,
-                "delete" => msg = "请在配置文件中删除账号（面板暂不提供删除写盘）".into(),
-                "test" => msg = format!("账号 {} 配置有效（realm={}）", a.uid, a.realm),
-                "checkin" => msg = "签到功能需上游活动接口，Rust 版暂未接入".into(),
-                "refresh" => msg = "刷新凭证需在面板 OAuth，Rust 版暂未接入".into(),
-                _ => { ok = false; msg = format!("未知操作 {action}"); }
+        match action.as_str() {
+            "enable" => {
+                if let Some(a) = cfg.accounts.iter_mut().find(|a| a.uid == body.uid) { a.enabled = true; }
+                msg = "已启用".into();
             }
-        } else {
-            ok = false;
-            msg = "账号不存在".into();
+            "disable" => {
+                if let Some(a) = cfg.accounts.iter_mut().find(|a| a.uid == body.uid) { a.enabled = false; }
+                msg = "已禁用".into();
+            }
+            "clear" | "cooldown" => {
+                if let Some(a) = cfg.accounts.iter_mut().find(|a| a.uid == body.uid) { a.cooling = false; }
+                msg = "已清除冷却".into();
+            }
+            "delete" => {
+                cfg.accounts.retain(|a| a.uid != body.uid);
+                msg = "账号已删除".into();
+            }
+            _ => { ok = false; msg = format!("未知操作 {action}"); }
         }
     }
     if ok {
@@ -763,6 +818,11 @@ async fn start_callback_server(port: u16, oauth: Arc<OAuthManager>, _config: Arc
             .unwrap_or_default();
         if state.is_empty() || code.is_empty() {
             let keys: Vec<&str> = q.keys().map(|s| s.as_str()).collect();
+            eprintln!("[oauth] 回调参数不足，收到: {:?}", keys);
+            for (k, v) in q.iter() {
+                let shown = if v.len() > 80 { &v[..80] } else { v.as_str() };
+                eprintln!("[oauth]   {k} = {shown}");
+            }
             return (
                 StatusCode::BAD_REQUEST,
                 format!("缺少 state 或 code（收到参数: {}）", keys.join(", ")),

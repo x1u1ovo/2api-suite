@@ -225,7 +225,8 @@ mod tests {
     #[test]
     fn load_filters_deduplicates_and_defaults() {
         let models = tiny_snapshot();
-        assert_eq!(models.len(), 3);
+        // chat_model 与 reasoning_model 都保留；status=false 的 Offline 被过滤
+        assert_eq!(models.len(), 4);
         assert_eq!(models[0].id, "Chat-A");
         assert_eq!(models[0].realm, "cn");
         assert_eq!(models[0].display_name, "Chat A");
@@ -234,13 +235,16 @@ mod tests {
         assert!(models[0].is_default);
         assert!(models[0].multimodal);
 
-        assert_eq!(models[1].id, "NoDisplay");
-        assert_eq!(models[1].display_name, "NoDisplay");
-        assert_eq!(models[1].context_window, 999);
-        assert_eq!(models[1].max_output, None);
+        // reasoning_model 也被保留为可聊模型
+        assert_eq!(models[1].id, "Reasoner");
 
-        assert_eq!(models[2].id, "NoWindow");
-        assert_eq!(models[2].context_window, FALLBACK_CONTEXT_WINDOW);
+        assert_eq!(models[2].id, "NoDisplay");
+        assert_eq!(models[2].display_name, "NoDisplay");
+        assert_eq!(models[2].context_window, 999);
+        assert_eq!(models[2].max_output, None);
+
+        assert_eq!(models[3].id, "NoWindow");
+        assert_eq!(models[3].context_window, FALLBACK_CONTEXT_WINDOW);
     }
 
     #[test]

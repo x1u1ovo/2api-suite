@@ -2,6 +2,7 @@ mod api;
 mod catalog;
 mod config;
 mod credentials;
+mod features;
 mod oauth;
 mod upstream;
 
