@@ -1,0 +1,32 @@
+# 本地密钥与配置
+config.json
+.api_key
+.env
+auths/
+*.key
+*.pem
+
+# 构建产物
+bin/
+target/
+data/
+relay-bin/
+
+# 日志与备份
+*.log
+*.bak
+*.bak-*
+*.backup*
+
+# 生成文件
+relay.config.json
+relay.config.json.*.json
+
+# 编辑器 / 系统
+.vscode/*
+!.vscode/launch.json
+!.vscode/tasks.json
+!.vscode/extensions.json
+.idea/
+__pycache__/
+.DS_Store

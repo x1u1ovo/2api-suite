@@ -1,0 +1,95 @@
+{
+  "accounts": [
+    {
+      "created": 0,
+      "enabled": true,
+      "id": "acc_example",
+      "key": "oc_sk_replace_me",
+      "name": "账户 1"
+    }
+  ],
+  "anonymous": true,
+  "keys_direct": false,
+  "listen": "127.0.0.1:8080",
+  "logging": {
+    "dump_request_bodies": false,
+    "level": "info",
+    "ring_size": 2000
+  },
+  "models": {
+    "free_only": true,
+    "protocols": {},
+    "refresh_seconds": 300
+  },
+  "performance": {
+    "attempt_timeout_seconds": 0,
+    "connect_timeout_seconds": 5,
+    "failure_cooldown_seconds": 15,
+    "first_event_timeout_seconds": 0,
+    "free_tier_block_seconds": 900,
+    "idle_conn_timeout_seconds": 120,
+    "max_anonymous_exits": 8,
+    "max_conns_per_host": 0,
+    "max_idle_conns": 2048,
+    "max_idle_conns_per_host": 256
+  },
+  "prefer": "zen",
+  "proxies": ["direct"],
+  "proxyfile": "",
+  "reasoning": {
+    "effort": "high"
+  },
+  "relay": {
+    "binary": "./relay-bin/opencode2api",
+    "config": "./relay.config.json",
+    "listen": "127.0.0.1:18080",
+    "log": "./relay.log",
+    "server_key": "sk-relay-replace-me",
+    "web_listen": "127.0.0.1:18081"
+  },
+  "retry": {
+    "max_attempts": 3,
+    "stream_resume_enabled": false,
+    "stream_resume_max_attempts": 1,
+    "stream_resume_timeout": 60,
+    "timeout_seconds": 300
+  },
+  "rotation": {
+    "first_output_seconds": 30,
+    "sota": {
+      "alias": "sota",
+      "order": [
+        "deepseek-v4.1-flash",
+        "glm-5.3",
+        "grok-4.6",
+        "kimi-k3",
+        "qwen3.8-max"
+      ]
+    },
+    "sweet": {
+      "alias": "sweet",
+      "order": null
+    }
+  },
+  "server_keys": ["sk-local-replace-me"],
+  "upstream": {
+    "anonymous": "https://opencode.ai/inference",
+    "prompt_environment": {},
+    "zen": "https://opencode.ai/zen"
+  },
+  "warp": {
+    "enabled": false,
+    "pool_size": 2,
+    "stack": "ipv6"
+  },
+  "webui": {
+    "auto_login": true,
+    "enabled": true,
+    "listen": "127.0.0.1:8081",
+    "password": "replace-me",
+    "password_hash": "",
+    "session_ttl_minutes": 720,
+    "username": "admin"
+  },
+  "zen_keys": ["oc_sk_replace_me"]
+}

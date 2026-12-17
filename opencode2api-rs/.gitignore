@@ -1,0 +1,15 @@
+# 构建产物
+/target/
+
+# 本地配置与凭证（含账号 key / server_keys / webui 密码）
+config.json
+config.json.pre-rs.bak
+relay.config.json
+relay.config.json.*.json
+*.bak
+
+# 日志
+*.log
+
+# 内置转发二进制（体积大、非本仓库源码，按 README 说明自行放置）
+/relay-bin/
