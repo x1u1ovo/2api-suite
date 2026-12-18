@@ -1,0 +1,16 @@
+{
+  "manifest_version": 2,
+  "name": "TRAE Account Picker",
+  "version": "1.0",
+  "description": "Force Google account picker for TRAE OAuth",
+  "browser_specific_settings": {
+    "gecko": { "id": "trae-picker@local.test", "strict_min_version": "115.0" }
+  },
+  "permissions": [
+    "webRequest",
+    "webRequestBlocking",
+    "*://accounts.google.com/*",
+    "*://www.google.com/*"
+  ],
+  "background": { "scripts": ["background.js"] }
+}
