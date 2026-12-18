@@ -1531,7 +1531,7 @@ async fn main() {
     let listen = listen_override
         .or_else(|| root.get("listen").and_then(|v| v.as_str()).map(|s| s.to_string()))
         .unwrap_or_else(|| "127.0.0.1:8080".to_string());
-    let web_listen = web_override
+    let _web_listen = web_override
         .or_else(|| {
             root.get("webui")
                 .and_then(|w| w.get("listen"))
@@ -1705,41 +1705,26 @@ async fn main() {
         });
     }
 
-    let api_listener = match tokio::net::TcpListener::bind(&listen).await {
+    let app = web_app.merge(api_app);
+    let listener = match tokio::net::TcpListener::bind(&listen).await {
         Ok(l) => l,
         Err(e) => {
-            eprintln!("API 监听 {} 失败: {}", listen, e);
-            std::process::exit(1);
-        }
-    };
-    let web_listener = match tokio::net::TcpListener::bind(&web_listen).await {
-        Ok(l) => l,
-        Err(e) => {
-            eprintln!("控制台监听 {} 失败: {}", web_listen, e);
+            eprintln!("监听 {} 失败: {}", listen, e);
             std::process::exit(1);
         }
     };
     eprintln!(
-        "opencode2api-rs {} listening api={} web={} accounts={}",
+        "opencode2api-rs {} listening on {} accounts={}",
         VERSION,
         listen,
-        web_listen,
         st.pool.list().len()
     );
-    let a = tokio::spawn(async move {
-        if let Err(e) = axum::serve(api_listener, api_app).await {
-            eprintln!("api server error: {}", e);
-        }
-    });
-    let b = tokio::spawn(async move {
-        if let Err(e) = axum::serve(
-            web_listener,
-            web_app.into_make_service_with_connect_info::<SocketAddr>(),
-        )
-        .await
-        {
-            eprintln!("web server error: {}", e);
-        }
-    });
-    let _ = tokio::join!(a, b);
+    if let Err(e) = axum::serve(
+        listener,
+        app.into_make_service_with_connect_info::<SocketAddr>(),
+    )
+    .await
+    {
+        eprintln!("server error: {}", e);
+    }
 }

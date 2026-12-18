@@ -34,11 +34,11 @@ opencode2api-rs/
 
 ```bash
 ./target/release/opencode2api-rs -config config.json
-# 可选覆盖： -listen 127.0.0.1:8080   -web-listen 127.0.0.1:8081
+# 可选覆盖： -listen 127.0.0.1:8080
 ```
 
-- API：`http://127.0.0.1:8080`（`Authorization: Bearer <server_keys 中的 key>`）
-- 控制台：`http://127.0.0.1:8081`（账号 `config.webui.username`，密码同原配置）
+- API：`http://127.0.0.1:8080/v1`（`Authorization: Bearer <server_keys 中的 key>`）
+- 控制台：`http://127.0.0.1:8080/`（账号 `config.webui.username`，密码同原配置）
 - `GET /healthz` 健康检查
 
 启动时会：清理配置里的旧渠道字段（`go_keys`、`upstream.go`、`prefer: "go"`），

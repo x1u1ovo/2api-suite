@@ -85,7 +85,7 @@
   "webui": {
     "auto_login": true,
     "enabled": true,
-    "listen": "127.0.0.1:8081",
+    "listen": "127.0.0.1:8080",
     "password": "replace-me",
     "password_hash": "",
     "session_ttl_minutes": 720,
