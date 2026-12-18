@@ -1,8 +1,0 @@
-{
-  "listen": "127.0.0.1:8792",
-  "api_key": "replace-with-a-random-key",
-  "panel_password": "admin",
-  "default_realm": "cn",
-  "accounts": [],
-  "api_keys": []
-}
